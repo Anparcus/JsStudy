@@ -48,34 +48,23 @@ function mostrarError(mensaje) {
     }
 }
 
-function consultarAPI(ciudad, pais) {
-
-    const appId = 'd4ded8a5e600be7f7b4755f520cdbd89';
-
-    const url = `https://api.openweathermap.org/data/2.5/weather?q=${ciudad},${pais}&appid=${appId}`;
-
-
-    Spinner(); // Muestra un Spinner de carga
-
-    fetch(url)
-        .then( respuesta => respuesta.json())
-        .then( datos => {
-
-            console.log(datos);
-
-            limpiarHTML(); // Limpiar el HTML previo
-
-            if(datos.cod === "404") {
-                mostrarError('Ciudad no encontrada')
-                return;
-            }
-
-            // Imprime la respuesta en el HTML
-            mostrarClima(datos);
-        })
-
+async function consultarAPI(ciudad, pais) {
+    Spinner();
+    const url = '/api/weather?' + new URLSearchParams({ q: ciudad.trim() + ',' + pais });
+    try {
+        const respuesta = await fetch(url, { headers: { Accept: 'application/json' } });
+        if (!respuesta.ok) throw new Error('Servicio no disponible');
+        const datos = await respuesta.json();
+        if (typeof datos.name !== 'string' || ![datos.main?.temp, datos.main?.temp_min, datos.main?.temp_max].every(Number.isFinite)) {
+            throw new Error('Respuesta no valida');
+        }
+        limpiarHTML();
+        mostrarClima(datos);
+    } catch (error) {
+        limpiarHTML();
+        mostrarError('No se pudo consultar el clima. Inicia el servidor local de la aplicacion y revisa la ciudad y el pais.');
+    }
 }
-
 
 function mostrarClima(datos) {
     const { name, main: { temp, temp_max, temp_min } } = datos;
