@@ -2,143 +2,161 @@ const resultado = document.querySelector('#resultado');
 const formulario = document.querySelector('#formulario');
 const paginacionDiv = document.querySelector('#paginacion');
 
-const registrosPorPagina = 40;
-let totalPaginas;
+const registrosPorPagina = 30;
+let totalPaginas = 0;
 let iterador;
 let paginaActual = 1;
-
+let terminoActivo = '';
+let consultaActiva = 0;
 
 window.onload = () => {
     formulario.addEventListener('submit', validarFormulario);
-}
+};
 
 function validarFormulario(e) {
     e.preventDefault();
-    
-    const terminoBusqueda = document.querySelector('#termino').value;
-    
-    if(terminoBusqueda === '' ) {
-        mostrarAlerta('Agrega un término de búsqueda');
+    const terminoBusqueda = document.querySelector('#termino').value.trim();
+    if (!terminoBusqueda || terminoBusqueda.length > 100) {
+        mostrarAlerta('Introduce un término de búsqueda de 1 a 100 caracteres.');
         return;
     }
-
-    buscarImagenes();
+    terminoActivo = terminoBusqueda;
+    paginaActual = 1;
+    return buscarImagenes();
 }
 
 function mostrarAlerta(mensaje) {
+    if (document.querySelector('.bg-red-100')) return;
+    const alerta = document.createElement('p');
+    alerta.classList.add('bg-red-100', 'border-red-400', 'text-red-700', 'px-4', 'py-3', 'rounded', 'max-w-lg', 'mx-auto', 'mt-6', 'text-center');
+    alerta.textContent = 'Error: ' + mensaje;
+    formulario.appendChild(alerta);
+    setTimeout(() => alerta.remove(), 3000);
+}
 
-    const existeAlerta = document.querySelector('.bg-red-100');
+function prepararConsulta() {
+    const id = ++consultaActiva;
+    const url = '/api/images?' + new URLSearchParams({
+        q: terminoActivo, per_page: String(registrosPorPagina), page: String(paginaActual)
+    });
+    return { id, url };
+}
 
-    if(!existeAlerta) {
-        const alerta = document.createElement('p');
-        alerta.classList.add('bg-red-100', 'border-red-400', 'text-red-700', 'px-4', 'py-3', 'rounded', 'max-w-lg', 'mx-auto', 'mt-6', 'text-center');
-    
-        alerta.innerHTML = `
-            <strong class="font-bold">Error!</strong>
-            <span class="block sm:inline">${mensaje}</span>
-        `;
-    
-        formulario.appendChild(alerta);
-    
-        setTimeout(() => {
-            alerta.remove();
-        }, 3000);
+function procesarRespuesta(respuesta) {
+    if (!respuesta.ok) throw new Error('Servicio no disponible');
+    return respuesta.json();
+}
+
+function procesarImagenes(datos, id) {
+    if (id !== consultaActiva) return;
+    if (!Array.isArray(datos.hits) || !Number.isSafeInteger(datos.totalHits) || datos.totalHits < 0) {
+        throw new Error('Respuesta inválida');
     }
-    
+    totalPaginas = calcularPaginas(datos.totalHits);
+    mostrarImagenes(datos.hits);
+}
 
+function mostrarFallo(id) {
+    if (id !== consultaActiva) return;
+    resultado.replaceChildren();
+    paginacionDiv.replaceChildren();
+    mostrarAlerta('No se pudo consultar Pixabay. Comprueba el servidor local y su configuración.');
 }
 
 function buscarImagenes() {
-
-    const termino = document.querySelector('#termino').value;
-
-    const key = '1732750-d45b5378879d1e877cd1d35a6';
-    const url = `https://pixabay.com/api/?key=${key}&q=${termino}&per_page=${registrosPorPagina}&page=${paginaActual}`;
-
-    fetch(url)
-        .then(respuesta => respuesta.json())
-        .then(resultado => {
-            totalPaginas = calcularPaginas(resultado.totalHits);
-            mostrarImagenes(resultado.hits);
-        })
+    const { id, url } = prepararConsulta();
+    return fetch(url, { headers: { Accept: 'application/json' } })
+        .then(procesarRespuesta)
+        .then(datos => procesarImagenes(datos, id))
+        .catch(() => mostrarFallo(id));
 }
 
-// Generador que va a registrar la cantidad de elementos de acuerdo a las paginas
+// Generador de páginas del ejercicio original.
 function *crearPaginador(total) {
-    for (let i = 1; i <= total; i++ ) {
-        yield i;
-    }
+    for (let i = 1; i <= total; i++) yield i;
 }
-
 
 function calcularPaginas(total) {
-    return parseInt( Math.ceil( total / registrosPorPagina ));
+    return Math.ceil(Math.min(total, 500) / registrosPorPagina);
+}
+
+function urlPixabay(value, allowedHosts) {
+    if (typeof value !== 'string') return null;
+    try {
+        const u = new URL(value);
+        return u.protocol === 'https:' && !u.username && !u.password && !u.port &&
+            allowedHosts.includes(u.hostname) ? u.href : null;
+    } catch { return null; }
 }
 
 function mostrarImagenes(imagenes) {
-    // console.log(imagenes);
-    
-    while(resultado.firstChild) {
-        resultado.removeChild(resultado.firstChild);
+    resultado.replaceChildren();
+    paginacionDiv.replaceChildren();
+    const fragment = document.createDocumentFragment();
+    let count = 0;
+    for (const imagen of imagenes) {
+        const preview = urlPixabay(imagen?.previewURL, ['cdn.pixabay.com', 'pixabay.com']);
+        const source = urlPixabay(imagen?.pageURL, ['pixabay.com', 'www.pixabay.com']);
+        if (!preview || !source) continue;
+        const card = document.createElement('div');
+        card.className = 'w-1/2 md:w-1/3 lg:w-1/4 p-3 mb-4';
+        const content = document.createElement('div');
+        content.className = 'bg-white';
+        const img = document.createElement('img');
+        img.className = 'w-full';
+        img.alt = typeof imagen.tags === 'string' ? imagen.tags : 'Imagen de Pixabay';
+        img.loading = 'lazy';
+        img.referrerPolicy = 'no-referrer';
+        img.src = preview;
+        const details = document.createElement('div');
+        details.className = 'p-4';
+        for (const [value, label] of [[imagen.likes, 'Me Gusta'], [imagen.views, 'Veces Vista']]) {
+            const p = document.createElement('p');
+            p.className = 'font-bold';
+            p.textContent = String(Number.isFinite(value) ? value : 0) + ' ';
+            const span = document.createElement('span');
+            span.className = 'font-light';
+            span.textContent = label;
+            p.appendChild(span);
+            details.appendChild(p);
+        }
+        const link = document.createElement('a');
+        link.className = 'block w-full bg-blue-800 hover:bg-blue-500 text-white uppercase font-bold text-center rounded mt-5 p-1';
+        link.href = source;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = 'Ver en Pixabay';
+        details.appendChild(link);
+        content.appendChild(img);
+        content.appendChild(details);
+        card.appendChild(content);
+        fragment.appendChild(card);
+        count++;
     }
-
-    // Iterar sobre el arreglo de imagenes y construir el HTML
-    imagenes.forEach( imagen => {
-        const { previewURL, likes, views, largeImageURL } = imagen;
-
-        resultado.innerHTML += `
-            <div class="w-1/2 md:w-1/3 lg:w-1/4 p-3 mb-4">
-                <div class="bg-white">
-                    <img class="w-full" src="${previewURL}" >
-
-                    <div class="p-4">
-                        <p class="font-bold"> ${likes} <span class="font-light"> Me Gusta </span> </p>
-                        <p class="font-bold"> ${views} <span class="font-light"> Veces Vista </span> </p>
-
-                        <a 
-                            class="block w-full bg-blue-800 hover:bg-blue-500 text-white uppercase font-bold text-center rounded mt-5 p-1"
-                            href="${largeImageURL}" target="_blank" rel="noopener noreferrer" 
-                        >
-                            Ver Imagen
-                        </a>
-                    </div>
-                </div>
-            </div>
-        `;
-
-    });
-
-    // Limpiar el paginador previo
-    while(paginacionDiv.firstChild) {
-        paginacionDiv.removeChild(paginacionDiv.firstChild)
+    if (!count) {
+        const message = document.createElement('p');
+        message.className = 'text-center w-full text-white';
+        message.textContent = 'No se encontraron imágenes.';
+        fragment.appendChild(message);
     }
-
-    // Generamos el nuevo HTML
+    resultado.appendChild(fragment);
     imprimirPaginador();
-
 }
-
 
 function imprimirPaginador() {
     iterador = crearPaginador(totalPaginas);
-
-    while(true) {
-        const { value, done} = iterador.next();
-        if(done) return;
-
-        // Caso contrario, genera un botón por cada elemento en el generador
+    for (const value of iterador) {
         const boton = document.createElement('a');
         boton.href = '#';
-        boton.dataset.pagina = value;
-        boton.textContent = value;
+        boton.dataset.pagina = String(value);
+        boton.textContent = String(value);
         boton.classList.add('siguiente', 'bg-yellow-400', 'px-4', 'py-1', 'mr-2', 'font-bold', 'mb-4', 'rounded');
-
-        boton.onclick = () => {
+        if (value === paginaActual) boton.setAttribute('aria-current', 'page');
+        boton.onclick = e => {
+            e.preventDefault();
             paginaActual = value;
-
-            buscarImagenes();
-        }
-
+            return buscarImagenes();
+        };
         paginacionDiv.appendChild(boton);
     }
 }
